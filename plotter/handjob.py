@@ -18,19 +18,24 @@ def ruling_x(k, Y):
     return R["x0"] + k * R["pitch"] + R["slope"] * (Y - R["yc"]) + R["kslope"] * k * (Y - R["yc"])
 
 
-def build(text, k_top=20, y_start=202.0, y_end=79.0, xh=2.7, seed=3, messy=0.6, link=0.85):
+def build(text, k_top=20, y_start=202.0, y_end=79.0, xh=2.7, seed=3, messy=0.6, link=0.85, flip=False):
+    """flip=False: reading -Y, page up +X (lines go to lower k).  flip=True: reading +Y, up -X."""
     G, meta = H.load()
     line_u = R["pitch"] / xh * 100.0
-    width = (y_start - y_end) / xh * 100.0
+    width = abs(y_start - y_end) / xh * 100.0
     strokes, _ = H.layout(text, G, meta, width=width, messy=messy, seed=seed, line=line_u, link=link)
     k = xh / 100.0
     lines = {}
     for s in strokes:
         u = s[:, 0] * k; v = s[:, 1] * k                      # mm; v down the page
-        j = int(round(np.median(s[:, 1]) / line_u - 0.15))    # line index (descenders pull down a bit)
+        j = int(round((s[:, 1].min() + s[:, 1].max()) / 2 / line_u + 0.2))   # line index from the stroke middle
         vj = v - j * R["pitch"]                               # relative to the line's baseline
-        Y = y_start - u
-        X = ruling_x(k_top - j, Y) - vj
+        if flip:
+            Y = y_start + u
+            X = ruling_x(k_top + j, Y) + vj
+        else:
+            Y = y_start - u
+            X = ruling_x(k_top - j, Y) - vj
         lines.setdefault(j, []).append(np.stack([X, Y], 1))
     return [lines[j] for j in sorted(lines)]
 

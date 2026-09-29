@@ -3,14 +3,31 @@ import os, sys, time, pickle
 import numpy as np
 import pp, draw
 lines, page = pickle.load(open(os.path.join(pp.DIR, sys.argv[1]), "rb"))
-zm = draw.Grid(sys.argv[2]); start = int(sys.argv[3]) if len(sys.argv) > 3 else 0
+if sys.argv[2].startswith("zmodel"):             # flat sheet on the bed: bed model + offset
+    import zmodel
+    _Z = zmodel.ZModel(); _off = float(sys.argv[2].split(":")[1])
+    class _M:
+        z = np.array([20.0])
+        def __call__(self, x, y): return _Z(x, y) + _off
+    zm = _M()
+else:
+    zm = draw.Grid(sys.argv[2])
+if os.environ.get("PLANE"):                      # smooth tilted plane through the measured heights
+    import json
+    d = {tuple(map(float, k.split(","))): v for k, v in json.load(open(sys.argv[2])).items()}
+    A = np.array([[1, x, y] for x, y in d]); c, *_ = np.linalg.lstsq(A, np.array(list(d.values())), rcond=None)
+    class _P:
+        z = np.array(list(d.values()))
+        def __call__(self, x, y): return float(c[0] + c[1] * x + c[2] * y)
+    zm = _P(); print("plane", np.round(c, 4), flush=True)
+start = int(sys.argv[3]) if len(sys.argv) > 3 else 0
 zmax = float(zm.z.max())
 draw.F_MAX = 450; t0 = time.time()
 pp.g(f"SET_IDLE_TIMEOUT TIMEOUT=7200\nG90\nG1 Z{zmax + 5:.2f} F900\nM400")
 pp.g("SET_VELOCITY_LIMIT ACCEL=4000 SQUARE_CORNER_VELOCITY=10")
 for i in range(start, len(page)):
     t1 = time.time()
-    st = draw.run(page[i], F=1800, press=0.27, zm=zm, chunk=150)
+    st = draw.run(page[i], F=1800, press=float(os.environ.get("PRESS", "0.27")), zm=zm, chunk=150)
     Lg = np.array(st.get("log", [0]))
     print(f"[{time.time() - t0:4.0f}s] line {i}: max {st['max']:.0f} g, median "
           f"{np.median(Lg[Lg > 30]) if (Lg > 30).any() else 0:.0f} g, {time.time() - t1:.1f} s, estop {st['estop']}", flush=True)
