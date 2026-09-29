@@ -3,12 +3,13 @@
 Host comes from env PLOTTER_HOST (default 192.168.0.115). Moonraker must be reachable
 without auth on the LAN (port 7125); webcam snapshots via mjpg-streamer on port 8080.
 """
-import sys, time, json, os, requests
+import sys, time, json, os, tempfile, requests
 
 HOST = os.environ.get("PLOTTER_HOST", "192.168.0.115")
 B = f"http://{HOST}:7125"
 CAM = f"http://{HOST}:8080/?action=snapshot"
-DIR = os.environ.get("PLOTTER_SNAPDIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "snaps"))
+# temp dir by default: cv2.imread cannot open non-ASCII paths on Windows (e.g. "Рабочий стол")
+DIR = os.environ.get("PLOTTER_SNAPDIR", os.path.join(tempfile.gettempdir(), "klipper-pen-plotter"))
 os.makedirs(DIR, exist_ok=True)
 S = requests.Session()   # keep-alive: one TCP connection (avoids Windows ephemeral-port exhaustion)
 
