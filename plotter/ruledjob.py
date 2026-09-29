@@ -69,3 +69,37 @@ def layout(paragraphs, k0, xh=3.0, indent=10.0, gap_after_margin=4.0, s_edge=12.
             if len(info) >= max_lines:
                 return out, info
     return out, info
+
+
+def layout_upright(paragraphs, k_first, s_start, xh=2.7, indent=10.0, gap_before_margin=3.0,
+                   max_lines=17, renderer=None, magnets=None):
+    """Normal reading orientation: reading direction +s, 'up' +t. Starts at ruled line k_first
+    (top of the reachable page) and goes down the page (k decreasing).
+    renderer(text) -> (paths in x-height units, width); default = continuous strokes."""
+    import strokes
+    renderer = renderer or (lambda txt: strokes.line_script_continuous(txt)[:2])
+    s_end = F["margin_s"] - gap_before_margin
+    out, info, cache = [], [], {}
+    def rend(txt):
+        if txt not in cache:
+            cache[txt] = renderer(txt)
+        return cache[txt]
+    k = k_first
+    for par in paragraphs:
+        words = par.split(); first = True
+        while words:
+            t = line_t(k)
+            u0 = indent if first else 0.0
+            avail = s_end - s_start - u0
+            n = 1
+            while n < len(words) and rend(" ".join(words[:n + 1]))[1] * xh <= avail:
+                n += 1
+            txt = " ".join(words[:n]); words = words[n:]
+            P, w = rend(txt)
+            line = [[st2pen(s_start + u0 + u * xh, t + v * xh) for u, v in pl] for pl in P]
+            out.append(line)
+            info.append(dict(k=k, t=t, text=txt, width=w * xh, avail=avail, strokes=len(P)))
+            k -= 1; first = False
+            if len(info) >= max_lines:
+                return out, info
+    return out, info

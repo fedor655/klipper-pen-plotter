@@ -14,20 +14,29 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--from", dest="start", type=int, default=0)
 ap.add_argument("--offset", type=float, default=-0.08, help="measured sheet height vs model, mm")
 ap.add_argument("--check", type=int, default=5)
+ap.add_argument("--plan", default="essay_bylines.pkl", help="pickle in snap dir: list of lines, or (lines, info)")
+ap.add_argument("--F", type=float, default=420)
+ap.add_argument("--press", type=float, default=0.25)
+ap.add_argument("--fast", action="store_true", help="ACCEL 4000, square corner velocity 10")
 a = ap.parse_args()
 
-by = pickle.load(open(os.path.join(pp.DIR, "essay_bylines.pkl"), "rb"))
+by = pickle.load(open(os.path.join(pp.DIR, a.plan), "rb"))
+if isinstance(by, tuple):
+    by = by[0]
 Z = zmodel.ZModel(); zm = lambda x, y: Z(x, y) + a.offset
 draw.F_MAX = 450
 corr = np.zeros(2)
 pp.g("SET_IDLE_TIMEOUT TIMEOUT=7200\nG90\nG1 Z40 F900\nM400")
+if a.fast:
+    pp.g("SET_VELOCITY_LIMIT ACCEL=4000 SQUARE_CORNER_VELOCITY=10")
 t0 = time.time()
 for i in range(a.start, len(by)):
     paths = [[(x + corr[0], y + corr[1]) for x, y in pl] for pl in by[i]]
-    st = draw.run(paths, F=420, press=0.25, zm=zm)
+    t1 = time.time()
+    st = draw.run(paths, F=a.F, press=a.press, zm=zm, chunk=150)
     L = np.array(st.get("log", [0]))
     print(f"[{time.time() - t0:5.0f}s] line {i}: max {st['max']:.0f} g, median "
-          f"{np.median(L[L > 30]) if (L > 30).any() else 0:.0f} g, estop {st['estop']}", flush=True)
+          f"{np.median(L[L > 30]) if (L > 30).any() else 0:.0f} g, estop {st['estop']}, {time.time() - t1:.1f} s", flush=True)
     if st["estop"]:
         print("EMERGENCY STOP - resume with --from", i); break
     if (i - a.start + 1) % a.check == 0 and i < len(by) - 1:

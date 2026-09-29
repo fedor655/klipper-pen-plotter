@@ -61,7 +61,7 @@ def seek(z_start, z_stop, step, thresh=15.0, verbose=False):
     Rigid pen: ~600 g/mm in the bed centre, so use step <= 0.1 (coarse) / 0.02-0.03 (fine)."""
     g(f"G90\nG1 Z{z_start:.3f} F300\nM400\nG4 P300")
     base = force(9)
-    z = z_start
+    z = z_start; hit = None
     while z - step >= z_stop - 1e-9:
         z = round(z - step, 3)
         g(f"G1 Z{z:.3f} F60\nM400\nG4 P60")
@@ -69,8 +69,14 @@ def seek(z_start, z_stop, step, thresh=15.0, verbose=False):
         if verbose:
             print(f"z={z:.3f} d={d:+.1f}", flush=True)
         if abs(d) > thresh:
-            g(f"G1 Z{z + 0.3:.3f} F120\nM400")
-            return z, d
+            # two consecutive readings: the load cell drifts ~8 g and a single noisy sample
+            # once triggered 1.7 mm above the paper
+            if hit is not None:
+                g(f"G1 Z{z + 0.3:.3f} F120\nM400")
+                return hit, d
+            hit = z
+        else:
+            hit = None
     return None, None
 
 
@@ -91,6 +97,40 @@ def probe_dot(z_start, step=0.03, t_touch=15.0, t_dot=100.0, z_min=None):
             break
     g(f"G1 Z{z + 1.0:.3f} F300\nM400")
     return zt, d
+
+
+def find_surface(z_from, z_to, coarse=0.4, fine=0.03, thresh=15.0, back=0.35):
+    """Blind but quick surface search from a safe height (no camera guesses).
+    Coarse 0.3 mm steps with minimal dwell until two consecutive readings exceed `thresh`
+    (rigid pen: overshoot <= ~0.4 mm ~ 240 g, below the 450 g limit), back off 0.35 mm,
+    then 0.03 mm steps. Returns the fine contact height or None."""
+    g(f"G90\nG1 Z{z_from:.3f} F600\nM400\nG4 P200")
+    base = force(5); z = z_from; hit = None
+    while z - coarse >= z_to - 1e-9:
+        z = round(z - coarse, 3)
+        g(f"G1 Z{z:.3f} F300\nM400")
+        if abs(fastforce(2) - base) > thresh:
+            if hit is not None:
+                break
+            hit = z
+        else:
+            hit = None
+    else:
+        g(f"G1 Z{z_from:.3f} F600\nM400")
+        return None
+    top = hit + back
+    g(f"G1 Z{top:.3f} F300\nM400\nG4 P150")
+    base = force(5); z = top; prev = False
+    while z > hit - 0.5:
+        z = round(z - fine, 3)
+        g(f"G1 Z{z:.3f} F60\nM400")
+        over = abs(fastforce(2) - base) > thresh
+        if over and prev:
+            g(f"G1 Z{z + 1.0:.3f} F300\nM400")
+            return round(z + fine, 3)
+        prev = over
+    g(f"G1 Z{top:.3f} F300\nM400")
+    return None
 
 
 def touch_near(z_model, above=0.6, step=0.03, thresh=15.0, depth=1.0):
