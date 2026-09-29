@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+plotter/snaps/
+plotter/*.pkl
+plotter/*_preview.png
+plotter/mosaic*.png

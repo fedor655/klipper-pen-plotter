@@ -1,0 +1,104 @@
+"""Moonraker/Klipper client + load-cell touch helpers.
+
+Host comes from env PLOTTER_HOST (default 192.168.0.115). Moonraker must be reachable
+without auth on the LAN (port 7125); webcam snapshots via mjpg-streamer on port 8080.
+"""
+import sys, time, json, os, requests
+
+HOST = os.environ.get("PLOTTER_HOST", "192.168.0.115")
+B = f"http://{HOST}:7125"
+CAM = f"http://{HOST}:8080/?action=snapshot"
+DIR = os.environ.get("PLOTTER_SNAPDIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "snaps"))
+os.makedirs(DIR, exist_ok=True)
+S = requests.Session()   # keep-alive: one TCP connection (avoids Windows ephemeral-port exhaustion)
+
+
+def g(script, timeout=600):
+    """Run G-code; returns when Klipper has accepted (not necessarily executed) it. Use M400 to wait."""
+    r = S.post(B + "/printer/gcode/script", json={"script": script}, timeout=timeout)
+    if r.status_code != 200:
+        raise RuntimeError(r.text)
+    return r.json()
+
+
+def q(objs="toolhead=homed_axes,position&load_cell=force_g"):
+    return S.get(B + "/printer/objects/query?" + objs, timeout=10).json()["result"]["status"]
+
+
+def force(n=5):
+    """Median of n load-cell readings (grams, un-tared)."""
+    vals = []
+    for _ in range(n):
+        vals.append(q("load_cell=force_g")["load_cell"]["force_g"])
+        time.sleep(0.05)
+    vals.sort()
+    return vals[len(vals) // 2]
+
+
+def fastforce(n=3):
+    v = []
+    for _ in range(n):
+        v.append(q("load_cell=force_g")["load_cell"]["force_g"])
+        time.sleep(0.02)
+    v.sort()
+    return v[len(v) // 2]
+
+
+def pos():
+    return q("toolhead=position")["toolhead"]["position"]
+
+
+def snap(name="snap.jpg"):
+    p = os.path.join(DIR, name)
+    open(p, "wb").write(S.get(CAM, timeout=10).content)
+    return p
+
+
+def seek(z_start, z_stop, step, thresh=15.0, verbose=False):
+    """Step Z down from z_start until |force - base| > thresh grams.
+    Returns (z_hit, d) or (None, None). Backs off 0.3 mm on hit.
+    Rigid pen: ~600 g/mm in the bed centre, so use step <= 0.1 (coarse) / 0.02-0.03 (fine)."""
+    g(f"G90\nG1 Z{z_start:.3f} F300\nM400\nG4 P300")
+    base = force(9)
+    z = z_start
+    while z - step >= z_stop - 1e-9:
+        z = round(z - step, 3)
+        g(f"G1 Z{z:.3f} F60\nM400\nG4 P60")
+        d = fastforce() - base
+        if verbose:
+            print(f"z={z:.3f} d={d:+.1f}", flush=True)
+        if abs(d) > thresh:
+            g(f"G1 Z{z + 0.3:.3f} F120\nM400")
+            return z, d
+    return None, None
+
+
+def probe_dot(z_start, step=0.03, t_touch=15.0, t_dot=100.0, z_min=None):
+    """Touch for the height map: returns z where force first exceeded t_touch.
+    Keeps pressing to t_dot (leaves a visible dot for camera checks), then lifts 1 mm."""
+    g(f"G90\nG1 Z{z_start:.3f} F300\nM400\nG4 P250")
+    base = force(7)
+    z = z_start; zt = None; d = 0.0
+    z_min = z_start - 2.0 if z_min is None else z_min
+    while z > z_min:
+        z = round(z - step, 3)
+        g(f"G1 Z{z:.3f} F60\nM400\nG4 P50")
+        d = fastforce() - base
+        if zt is None and abs(d) > t_touch:
+            zt = z
+        if abs(d) > t_dot or (zt is not None and zt - z > 0.3):
+            break
+    g(f"G1 Z{z + 1.0:.3f} F300\nM400")
+    return zt, d
+
+
+if __name__ == "__main__":
+    cmd = sys.argv[1]
+    if cmd == "g":
+        print(g(" ".join(sys.argv[2:])))
+    elif cmd == "q":
+        print(json.dumps(q(sys.argv[2] if len(sys.argv) > 2 else "toolhead=homed_axes,position&load_cell=force_g")))
+    elif cmd == "snap":
+        print(snap(sys.argv[2] if len(sys.argv) > 2 else "snap.jpg"))
+    elif cmd == "force":
+        print(force(10))
