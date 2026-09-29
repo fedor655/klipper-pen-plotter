@@ -93,6 +93,22 @@ def probe_dot(z_start, step=0.03, t_touch=15.0, t_dot=100.0, z_min=None):
     return zt, d
 
 
+def touch_near(z_model, above=0.6, step=0.03, thresh=15.0, depth=1.0):
+    """Fast height check when the surface is roughly known: quick move to z_model+above,
+    then a short fine descent. ~5-10 s instead of ~60 s for a blind 3 mm search.
+    Caller must already be above the point at a safe height (never travel low)."""
+    g(f"G90\nG1 Z{z_model + above:.3f} F600\nM400\nG4 P200")
+    base = force(5); z = z_model + above
+    while z > z_model - depth:
+        z = round(z - step, 3)
+        g(f"G1 Z{z:.3f} F60\nM400\nG4 P30")
+        if abs(fastforce(2) - base) > thresh:
+            g(f"G1 Z{z + 0.5:.3f} F300\nM400")
+            return z
+    g(f"G1 Z{z_model + above:.3f} F300\nM400")
+    return None
+
+
 if __name__ == "__main__":
     cmd = sys.argv[1]
     if cmd == "g":

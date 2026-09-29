@@ -25,8 +25,8 @@ def head_for_center(Px, Py):
 def collect(xs, ys, R=100):
     data = []
     pp.g(f"G1 Z{ZS} F900\nM400")
-    for PX in xs:
-        for PY in ys:
+    for ix, PX in enumerate(xs):
+        for PY in (ys if ix % 2 == 0 else list(ys)[::-1]):   # serpentine
             x, y = head_for_center(PX, PY)
             pp.g(f"G1 X{x:.2f} Y{y:.2f} F5000\nM400\nG4 P700")
             im = cv2.imread(pp.snap("gs.jpg"))
@@ -51,13 +51,35 @@ def fit(data):
         th = max(np.arange(-6, 6.001, 0.05), key=lambda t: abs(comp(t, 5.0)))
         th, p = max([(t, p) for t in np.arange(th - 0.2, th + 0.201, 0.01) for p in np.arange(4.95, 5.05, 0.002)],
                     key=lambda c: abs(comp(*c)))
-        ph = (np.angle(comp(th, p)) / (2 * np.pi)) * p % p
-        per = [((np.angle(comp(th, p, d[2], d[3], d[4])) / (2 * np.pi)) * p - ph + p / 2) % p - p / 2 for d in data]
+        # sum w*exp(-2*pi*i*a/p) peaks with angle = -2*pi*a0/p  ->  a0 = -angle/(2*pi)*p
+        # (the first version dropped the minus sign: lines were placed at -a0 mod p, which is why
+        #  text missed the cells / sat ~1.3 mm off the ruled lines)
+        ph = (-np.angle(comp(th, p)) / (2 * np.pi)) * p % p
+        per = [((-np.angle(comp(th, p, d[2], d[3], d[4])) / (2 * np.pi)) * p - ph + p / 2) % p - p / 2 for d in data]
         print("family", fam, "theta", round(th, 3), "pitch", round(p, 4), "phase", round(ph, 3),
               "per-image residual mm", np.round(per, 2).tolist())
         g[f"f{fam}"] = dict(theta=float(th), pitch=float(p), phase=float(ph))
     json.dump(g, open("grid2.json", "w"))
     return g
+
+
+def fit_family(data, th_range=(0, 25), p_range=(5.0, 12.0), n=30000):
+    """One family of parallel lines (e.g. a ruled sheet): b = -X sin t + Y cos t = phase + k*pitch.
+    Coarse search on a weighted subsample, fine search, phase from all pixels."""
+    X = np.concatenate([d[2] for d in data]); Y = np.concatenate([d[3] for d in data])
+    W = np.concatenate([d[4] for d in data])
+    idx = np.random.default_rng(0).choice(len(W), min(n, len(W)), replace=False, p=W / W.sum())
+    Xs, Ys = X[idx], Y[idx]
+    def comp(th, p, Xa=Xs, Ya=Ys, Wa=None):
+        t = np.radians(th); e = np.exp(-2j * np.pi * (-Xa * np.sin(t) + Ya * np.cos(t)) / p)
+        return np.mean(e) if Wa is None else np.sum(Wa * e)
+    th, p = max([(t, p) for t in np.arange(th_range[0], th_range[1] + 1e-6, 0.25)
+                 for p in np.arange(p_range[0], p_range[1] + 1e-6, 0.1)], key=lambda c: abs(comp(*c)))
+    th, p = max([(t, q) for t in np.arange(th - 0.4, th + 0.41, 0.02) for q in np.arange(p - 0.15, p + 0.151, 0.005)],
+                key=lambda c: abs(comp(*c)))
+    ph = (-np.angle(comp(th, p, X, Y, W)) / (2 * np.pi)) * p % p
+    per = [((-np.angle(comp(th, p, d[2], d[3], d[4])) / (2 * np.pi)) * p - ph + p / 2) % p - p / 2 for d in data]
+    return dict(theta=float(th), pitch=float(p), phase=float(ph), strength=float(abs(comp(th, p)))), per
 
 
 if __name__ == "__main__":

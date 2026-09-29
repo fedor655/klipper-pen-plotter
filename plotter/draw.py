@@ -32,14 +32,26 @@ class Grid:
                      + (1 - tx) * ty * z[i, j + 1] + tx * ty * z[i + 1, j + 1])
 
 
-def gcode(paths, zm, F, press):
+TRAVEL_FAR = 20.0   # travel longer than this (mm) is done higher
+TRAVEL_LIFT = 4.0
+
+
+def gcode(paths, zm, F, press, start=None):
+    """start = current (x, y, z). Travel never descends before arriving over the stroke start:
+    if the head is higher (first approach from a safe height) it stays there during the XY move
+    and only then goes down - so a thicker notebook can't be clipped on the way in."""
     out = []
+    cx, cy, cz = start if start is not None else (None, None, None)
     for pl in paths:
         if len(pl) < 2:
             continue
         x0, y0 = pl[0]
-        out.append(f"G1 Z{zm(x0, y0) + LIFT:.3f} F900")
+        far = cx is None or math.hypot(x0 - cx, y0 - cy) > TRAVEL_FAR
+        zt = max(zm(x0, y0), zm(cx, cy) if cx is not None else 0) + (TRAVEL_LIFT if far else LIFT)
+        if cz is None or cz < zt:
+            out.append(f"G1 Z{zt:.3f} F900"); cz = zt
         out.append(f"G1 X{x0:.3f} Y{y0:.3f} F6000")
+        out.append(f"G1 Z{zm(x0, y0) + LIFT:.3f} F600")
         out.append(f"G1 Z{zm(x0, y0) - press:.3f} F240")
         for (xa, ya), (xb, yb) in zip(pl, pl[1:]):
             n = max(1, int(math.ceil(math.hypot(xb - xa, yb - ya) / SEG)))
@@ -48,13 +60,14 @@ def gcode(paths, zm, F, press):
                 out.append(f"G1 X{x:.3f} Y{y:.3f} Z{zm(x, y) - press:.3f} F{F}")
         xl, yl = pl[-1]
         out.append(f"G1 Z{zm(xl, yl) + LIFT:.3f} F900")
+        cx, cy, cz = xl, yl, zm(xl, yl) + LIFT
     return out
 
 
 def run(paths, F=900, press=PRESS, chunk=40, zm=None):
     zm = zm or Grid()
-    lines = gcode(paths, zm, F, press)
     pp.g("G90\nM400")
+    lines = gcode(paths, zm, F, press, start=tuple(pp.pos()[:3]))
     fb = {float(k): v for k, v in json.load(open("fbase.json")).items()}
     ky = sorted(fb)
     off = pp.force(7) - np.interp(pp.pos()[1], ky, [fb[k] for k in ky])
