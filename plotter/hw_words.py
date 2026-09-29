@@ -43,3 +43,19 @@ def sheet(words, fn, cols=4, scale=0.9):
         rows.append(np.hstack([cv2.copyMakeBorder(t, 3, 3, 3, 3, cv2.BORDER_CONSTANT, value=(200, 200, 200)) for t in rr]))
     img = np.vstack(rows)
     cv2.imwrite(fn, cv2.resize(img, None, fx=scale, fy=scale))
+
+
+def label_sheet(words, labels, keys, fn, cols=5):
+    f = ImageFont.truetype("C:/Windows/Fonts/arialbd.ttf", 20)
+    tiles = []
+    for k in keys:
+        m = words[k]; c = m[HX.TOPL - 25:HX.BASE + 45]
+        vis = np.full(c.shape + (3,), 255, np.uint8); vis[c > 0] = (120, 40, 0)
+        im = Image.fromarray(vis); ImageDraw.Draw(im).text((2, 0), labels[k], font=f, fill=(220, 0, 0))
+        t = np.array(im); w = 360
+        t = t[:, :w] if t.shape[1] > w else cv2.copyMakeBorder(t, 0, 0, 0, w - t.shape[1], cv2.BORDER_CONSTANT, value=(255, 255, 255))
+        tiles.append(cv2.copyMakeBorder(t, 2, 2, 2, 2, cv2.BORDER_CONSTANT, value=(200, 200, 200)))
+    rows = []
+    for i in range(0, len(tiles), cols):
+        rr = tiles[i:i + cols]; rr += [np.full_like(tiles[0], 255)] * (cols - len(rr)); rows.append(np.hstack(rr))
+    cv2.imwrite(fn, cv2.cvtColor(np.vstack(rows), cv2.COLOR_RGB2BGR))

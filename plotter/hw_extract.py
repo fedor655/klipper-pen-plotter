@@ -158,16 +158,19 @@ TOPL = int(ABOVE * P)            # upper ruled line row
 
 
 def row_ink(sm):
-    """Keep only connected components that belong to this row: most of their ink lies between
-    the upper ruling and slightly below the baseline."""
+    """Keep the connected components that belong to this row: median ink height within the
+    core zone (descenders of р/у/д keep most ink near the baseline), plus small marks above the
+    core (breve of й, dots) that sit right above it."""
     n, lab, st, cen = cv2.connectedComponentsWithStats(sm, 8)
     keep = np.zeros_like(sm)
     for i in range(1, n):
-        ys, xs = np.nonzero(lab == i)
-        if len(ys) < 6:
+        area = st[i, cv2.CC_STAT_AREA]
+        if area < 6:
             continue
-        inside = np.mean((ys > TOPL + 0.05 * P) & (ys < BASE + 0.15 * P))
-        if inside > 0.5:
+        ys = np.nonzero(lab == i)[0]; my = np.median(ys)
+        core = BASE - 0.62 * P <= my <= BASE + 0.30 * P
+        mark = area < 80 and BASE - 0.95 * P <= my <= BASE - 0.3 * P
+        if core or mark:
             keep[lab == i] = 1
     return keep
 
@@ -185,3 +188,77 @@ def words(mask, gap=0.33):
         prev = x
     out.append((start, prev + 1))
     return [(a, b) for a, b in out if b - a > 0.15 * P]
+
+
+def words_n(mask, n, min_gap=3):
+    """Split a row into exactly n words using the n-1 widest empty-column gaps."""
+    cols = mask.any(0); xs = np.nonzero(cols)[0]
+    if len(xs) == 0:
+        return []
+    gaps = []                                   # (width, start, end) of empty runs inside the ink span
+    prev = xs[0]
+    for x in xs[1:]:
+        if x - prev > min_gap:
+            gaps.append((x - prev, prev + 1, x))
+        prev = x
+    if len(gaps) < n - 1:
+        return None
+    chosen = sorted(sorted(gaps, reverse=True)[:n - 1], key=lambda g: g[1])
+    edges = [xs[0]] + [v for g in chosen for v in (g[1], g[2])] + [xs[-1] + 1]
+    return [(edges[i], edges[i + 1]) for i in range(0, len(edges), 2)]
+
+
+def words_dp(mask, tokens, min_gap=3, beta=0.35):
+    """Split a row into len(tokens) words: cuts only in empty-column gaps; DP balances expected
+    token widths (sum of letter width priors) against gap width (wider gap = more likely a space)."""
+    import hw_segment as SG
+    cols = mask.any(0); xs = np.nonzero(cols)[0]
+    n = len(tokens)
+    if len(xs) == 0:
+        return None
+    gaps = []; prev = xs[0]
+    for x in xs[1:]:
+        if x - prev > min_gap:
+            gaps.append((prev + 1, x))
+        prev = x
+    if len(gaps) < n - 1:
+        return None
+    x0, x1 = xs[0], xs[-1] + 1
+    pri = np.array([sum(SG.wprior(c) for c in t) for t in tokens], float)
+    ink_w = (x1 - x0) - sum(b - a for a, b in gaps) * 0.5
+    exp = pri / pri.sum() * ink_w
+    gw = np.array([b - a for a, b in gaps], float); gmax = gw.max()
+    m = len(gaps); INF = 1e18
+    # state: token j ends at gap i (i = m means end of line)
+    D = np.full((n + 1, m + 1), INF); B = np.full((n + 1, m + 1), -1)
+    starts = [x0] + [b for a, b in gaps]; ends = [a for a, b in gaps] + [x1]
+    D[0, 0] = 0      # token 1 starts at starts[0]
+    # index s = start boundary index (0..m), token covers starts[s] .. ends[e], e >= s
+    D = {}
+    D[(0, 0)] = (0.0, None)
+    for j in range(n):
+        nxt = {}
+        for (jj, s), (c, bp) in D.items():
+            if jj != j:
+                continue
+            for e in range(s, m + 1):
+                if j < n - 1 and e == m:
+                    break
+                if j == n - 1 and e != m:
+                    continue
+                w = ends[e] - starts[s]
+                cc = c + ((w - exp[j]) / exp[j]) ** 2
+                if e < m:
+                    cc -= beta * np.log1p(gw[e] / gmax * 5)
+                key = (j + 1, e + 1)
+                if key not in nxt or cc < nxt[key][0]:
+                    nxt[key] = (cc, (jj, s, e))
+        D.update(nxt)
+    end = D.get((n, m + 1))
+    if end is None:
+        return None
+    segs = []; key = (n, m + 1)
+    while key != (0, 0):
+        c, (jj, s, e) = D[key]
+        segs.append((starts[s], ends[e])); key = (jj, s)
+    return segs[::-1]
