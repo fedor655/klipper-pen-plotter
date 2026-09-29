@@ -28,6 +28,7 @@ def collect(xs, ys, R=100):
     for ix, PX in enumerate(xs):
         for PY in (ys if ix % 2 == 0 else list(ys)[::-1]):   # serpentine
             x, y = head_for_center(PX, PY)
+            x = float(np.clip(x, -13, 218)); y = float(np.clip(y, -16, 220))   # head travel limits
             pp.g(f"G1 X{x:.2f} Y{y:.2f} F5000\nM400\nG4 P700")
             im = cv2.imread(pp.snap("gs.jpg"))
             r = im[:, :, 2].astype(np.float32)          # red channel: blue grid lines are dark
@@ -42,15 +43,18 @@ def collect(xs, ys, R=100):
 def fit(data):
     X = np.concatenate([d[2] for d in data]); Y = np.concatenate([d[3] for d in data])
     W = np.concatenate([d[4] for d in data])
+    # search on a weighted subsample (4 min -> seconds), phase from all pixels
+    idx = np.random.default_rng(0).choice(len(W), min(40000, len(W)), replace=False, p=W / W.sum())
+    Xq, Yq, Wq = X[idx], Y[idx], np.full(len(idx), 1.0 / len(idx))
     g = {}
     for fam in (0, 1):
         def comp(th, p, Xs=X, Ys=Y, Ws=W):
             t = np.radians(th)
             a = Xs * np.cos(t) + Ys * np.sin(t) if fam == 0 else -Xs * np.sin(t) + Ys * np.cos(t)
             return np.sum(Ws * np.exp(-2j * np.pi * a / p))
-        th = max(np.arange(-6, 6.001, 0.05), key=lambda t: abs(comp(t, 5.0)))
+        th = max(np.arange(-6, 6.001, 0.05), key=lambda t: abs(comp(t, 5.0, Xq, Yq, Wq)))
         th, p = max([(t, p) for t in np.arange(th - 0.2, th + 0.201, 0.01) for p in np.arange(4.95, 5.05, 0.002)],
-                    key=lambda c: abs(comp(*c)))
+                    key=lambda c: abs(comp(*c, Xq, Yq, Wq)))
         # sum w*exp(-2*pi*i*a/p) peaks with angle = -2*pi*a0/p  ->  a0 = -angle/(2*pi)*p
         # (the first version dropped the minus sign: lines were placed at -a0 mod p, which is why
         #  text missed the cells / sat ~1.3 mm off the ruled lines)

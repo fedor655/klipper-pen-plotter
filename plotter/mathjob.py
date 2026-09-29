@@ -103,22 +103,25 @@ def cubic_page():
         "(x – 3)(x – 1)(x + 1) = 0",
         "x_1 = –1,  x_2 = 1,  x_3 = 3",
         "y' = 3x^2 – 6x – 1 = 0",
-        "x ≈ –0,15 (max),  x ≈ 2,15 (min)",
+        "x_m_a_x ≈ –0,15;  x_m_i_n ≈ 2,15",
         "Ответ:  –1;  1;  3.",
     ]
-    P = []; widths = []
-    v = -2.0
+    P = []; widths = []; groups = []
+    v = -1.0
     for s in L:
         lp, w = math_line(s)
         P += [[(a, b + v) for a, b in pl] for pl in lp]; widths.append(w)
+        groups.append(len(P))
         v -= 2.0
     # graph below the text: y from -4..4 with unit 2 cells -> 16 cells + arrows/labels
     top = v + 0.5
     cap, _ = math_line("График:  y = x^3 – 3x^2 – x + 3")
     P += [[(a, b + v) for a, b in pl] for pl in cap]
-    o_v = v - 2.0 - 3.5 * 2.0 - 1.0
-    P += graph(o_u=6.0, o_v=o_v, f=f, yr=(-3.5, 3.5), roots=(-1, 1, 3))
-    return P, dict(widths=widths, bottom=o_v - 3.5 * 2.0 - 1.5)
+    groups.append(len(P))
+    o_v = v - 1.5 - 3.3 * 2.0 - 1.0
+    P += graph(o_u=6.0, o_v=o_v, f=f, yr=(-3.3, 3.3), roots=(-1, 1, 3))
+    groups.append(len(P))
+    return P, dict(widths=widths, bottom=o_v - 3.3 * 2.0 - 1.5, groups=groups)
 
 
 def preview(P, fn, cells_w=34, cells_top=1, cells_bottom=-40, k=16):
