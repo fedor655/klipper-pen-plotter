@@ -133,6 +133,76 @@ def find_surface(z_from, z_to, coarse=0.4, fine=0.03, thresh=15.0, back=0.35):
     return None
 
 
+def _descend(z_start, z_stop, speed, thresh, ahead=0.2, chunk=0.05):
+    """Continuous descent at `speed` mm/s: tiny moves are queued at most `ahead` mm below the live
+    position; the load cell is polled in between. Returns (z at first of two over-threshold
+    readings, max force) or (None, ...)."""
+    g(f"G90\nG1 Z{z_start:.3f} F600\nM400\nG4 P300")
+    base = force(5)
+    chunk = max(chunk, speed * 0.35); ahead = max(ahead, 2 * chunk)   # Moonraker answers in ~0.25 s
+    cmd = z_start; hit = None; fmax = 0.0; F = speed * 60
+    while True:
+        st = q("load_cell=force_g&motion_report=live_position")
+        zl = st["motion_report"]["live_position"][2]; d = abs(st["load_cell"]["force_g"] - base)
+        fmax = max(fmax, d)
+        if d > thresh:
+            if hit is not None:
+                break
+            hit = zl
+        else:
+            hit = None
+        if cmd > z_stop and cmd > zl - ahead:
+            cmd = round(max(z_stop, cmd - chunk), 3)
+            g(f"G1 Z{cmd:.3f} F{F:.0f}")
+        elif cmd <= z_stop and zl <= z_stop + 1e-3:
+            return None, fmax
+    g("M400")
+    return hit, fmax
+
+
+def descend(z_start, z_stop, thresh=15.0):
+    """Fast safe surface search: 0.5 mm/s pass, back off 0.4 mm, relax, 0.1 mm/s pass.
+    Lift 1 mm at the end. Returns contact z (second pass) or None."""
+    z1, f1 = _descend(z_start, z_stop, 0.5, thresh)
+    if z1 is None:
+        g(f"G1 Z{z_start:.3f} F600\nM400"); return None
+    g(f"G1 Z{z1 + 0.4:.3f} F300\nM400\nG4 P400")
+    z2, f2 = _descend(z1 + 0.4, z1 - 0.4, 0.1, thresh, ahead=0.06, chunk=0.02)
+    g(f"G1 Z{(z2 or z1) + 1.0:.3f} F300\nM400")
+    return z2
+
+
+def seek_quick(z_start, z_stop, thresh=15.0, coarse=0.1, fine=0.02, relax_ms=400):
+    """~4x faster classic: coarse steps without dwell (2 readings), on hit back off 0.5 mm and let
+    the refill relax, then fine steps. Returns fine contact z or None."""
+    g(f"G90\nG1 Z{z_start:.3f} F600\nM400\nG4 P200")
+    base = force(5); z = z_start; hit = None
+    while z - coarse >= z_stop - 1e-9:
+        z = round(z - coarse, 3)
+        g(f"G1 Z{z:.3f} F120\nM400")
+        if abs(fastforce(2) - base) > thresh:
+            if hit is not None:
+                break
+            hit = z
+        else:
+            hit = None
+    else:
+        g(f"G1 Z{z_start:.3f} F600\nM400"); return None
+    top = hit + 0.5
+    g(f"G1 Z{top:.3f} F300\nM400\nG4 P{relax_ms}")
+    base = force(5); z = top; prev = False
+    while z > hit - 0.4:
+        z = round(z - fine, 3)
+        g(f"G1 Z{z:.3f} F60\nM400")
+        over = abs(fastforce(2) - base) > thresh
+        if over and prev:
+            g(f"G1 Z{z + 1.0:.3f} F300\nM400")
+            return round(z + fine, 3)
+        prev = over
+    g(f"G1 Z{top:.3f} F300\nM400")
+    return None
+
+
 def touch_near(z_model, above=0.6, step=0.03, thresh=15.0, depth=1.0):
     """Fast height check when the surface is roughly known: quick move to z_model+above,
     then a short fine descent. ~5-10 s instead of ~60 s for a blind 3 mm search.
