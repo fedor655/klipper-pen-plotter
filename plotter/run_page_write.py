@@ -24,10 +24,10 @@ start = int(sys.argv[3]) if len(sys.argv) > 3 else 0
 zmax = float(zm.z.max())
 draw.F_MAX = 450; t0 = time.time()
 pp.g(f"SET_IDLE_TIMEOUT TIMEOUT=7200\nG90\nG1 Z{zmax + 5:.2f} F900\nM400")
-pp.g("SET_VELOCITY_LIMIT ACCEL=4000 SQUARE_CORNER_VELOCITY=10")
+pp.g("SET_VELOCITY_LIMIT ACCEL=1500 SQUARE_CORNER_VELOCITY=5")
 for i in range(start, len(page)):
     t1 = time.time()
-    st = draw.run(page[i], F=1800, press=float(os.environ.get("PRESS", "0.27")), zm=zm, chunk=150)
+    st = draw.run(page[i], F=float(os.environ.get("F", "1500")), press=float(os.environ.get("PRESS", "0.27")), zm=zm, chunk=150)
     Lg = np.array(st.get("log", [0]))
     print(f"[{time.time() - t0:4.0f}s] line {i}: max {st['max']:.0f} g, median "
           f"{np.median(Lg[Lg > 30]) if (Lg > 30).any() else 0:.0f} g, {time.time() - t1:.1f} s, estop {st['estop']}", flush=True)

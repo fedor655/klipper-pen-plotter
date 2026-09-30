@@ -32,6 +32,8 @@ class Grid:
                      + (1 - tx) * ty * z[i, j + 1] + tx * ty * z[i + 1, j + 1])
 
 
+TRAVEL_F = 3000       # travel feed (mm/min): slower -> less ringing when the pen lands
+SETTLE_MS = 150      # pause above the stroke start before lowering the pen
 TRAVEL_FAR = 20.0   # travel longer than this (mm) is done higher
 TRAVEL_LIFT = 4.0
 
@@ -50,7 +52,9 @@ def gcode(paths, zm, F, press, start=None):
         zt = max(zm(x0, y0), zm(cx, cy) if cx is not None else 0) + (TRAVEL_LIFT if far else LIFT)
         if cz is None or cz < zt:
             out.append(f"G1 Z{zt:.3f} F900"); cz = zt
-        out.append(f"G1 X{x0:.3f} Y{y0:.3f} F6000")
+        out.append(f"G1 X{x0:.3f} Y{y0:.3f} F{TRAVEL_F}")
+        if SETTLE_MS:
+            out.append(f"G4 P{SETTLE_MS}")
         out.append(f"G1 Z{zm(x0, y0) + LIFT:.3f} F600")
         out.append(f"G1 Z{zm(x0, y0) - press:.3f} F240")
         for (xa, ya), (xb, yb) in zip(pl, pl[1:]):
