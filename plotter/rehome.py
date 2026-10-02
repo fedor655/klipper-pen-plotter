@@ -4,8 +4,11 @@ import time, json, requests, numpy as np, cv2
 import pp, cam, zmodel
 
 def restart():
-    requests.post(pp.B + "/printer/firmware_restart", timeout=10)
-    for _ in range(40):
+    try:
+        requests.post(pp.B + "/printer/firmware_restart", timeout=30)
+    except requests.exceptions.RequestException:
+        pass                                   # the restart itself can take longer than the reply
+    for _ in range(60):
         try:
             if requests.get(pp.B + "/printer/info", timeout=5).json()["result"]["state"] == "ready":
                 return
@@ -31,13 +34,20 @@ if __name__ == "__main__":
     st = requests.get(pp.B + "/printer/info", timeout=5).json()["result"]["state"]
     if st != "ready":
         restart()
-    pp.g("SET_IDLE_TIMEOUT TIMEOUT=7200\nSET_KINEMATIC_POSITION Z=150\nG91\nG1 Z5 F300\nG90\nM400")
-    pp.g("G28 X Y"); pp.g("G1 X80 Y130 F5000\nM400\nG4 P800")
-    est = paper_distance(); print(f"camera: paper ~{est:.0f} mm below", flush=True)
-    H = 155.0; paper = H - est                    # camera estimate is good to ~3 mm
-    pp.g(f"G1 Z{paper + 12:.2f} F900\nM400")       # fast to 12 mm above the estimated paper
-    z1, _ = pp._descend(paper + 12, paper - 10, 1.0, 20.0)
-    zc = pp.descend(z1 + 2.5, z1 - 3) if z1 else None
+    # SAFETY: after a stop the pen may be ON the paper. Only ever move UP fast; go down only with
+    # the continuous load-cell descent (_descend/descend). The camera estimate is NOT used for moves
+    # (close to the paper the image is blurred and the estimate is wrong - it nearly broke the pen).
+    pp.g("SET_IDLE_TIMEOUT TIMEOUT=7200\nSET_KINEMATIC_POSITION Z=100\nG91\nG1 Z30 F300\nG90\nM400")
+    pp.g("G28 X Y"); pp.g("G1 X80 Y130 F3000\nM400\nG4 P500")
+    try:
+        print(f"camera hint: paper ~{paper_distance():.0f} mm below (not used for moves)", flush=True)
+    except Exception:
+        pass
+    z1, _ = pp._descend(130.0, 40.0, 1.0, 20.0)       # 1 mm/s; stops on the first touch (~0.5 mm overshoot)
+    if z1 is None:
+        raise SystemExit("no contact within 90 mm")
+    pp.g(f"G1 Z{z1 + 3:.2f} F300\nM400")
+    zc = pp.descend(z1 + 2.5, z1 - 2)
     if zc is None:
         raise SystemExit("no contact")
     target = zmodel.ZModel()(80, 130) - 0.06

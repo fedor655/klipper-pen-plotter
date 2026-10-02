@@ -53,4 +53,16 @@ class ZModel:
                 + (1 - tx) * ty * r[i, j + 1] + tx * ty * r[i + 1, j + 1])
 
     def __call__(self, x, y):
-        return self.C + self._m(x + self.dx, y + self.dy) + float(self._res(x, y))
+        z = self.C + self._m(x + self.dx, y + self.dy) + float(self._res(x, y))
+        return z + self.plane(x, y)
+
+    def plane(self, x, y):
+        """Correction after the bed levelling screws were turned (zplane.json: a + b*x + c*y),
+        measured with pen touches in the reliable load-cell zone."""
+        import os
+        if not hasattr(self, "_pl"):
+            fn = os.path.join(os.path.dirname(os.path.abspath(__file__)), "zplane.json")
+            self._pl = json.load(open(fn)) if os.path.exists(fn) else None
+        if not self._pl:
+            return 0.0
+        return self._pl["a"] + self._pl["b"] * x + self._pl["c"] * y
