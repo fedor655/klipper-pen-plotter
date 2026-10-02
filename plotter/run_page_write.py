@@ -15,6 +15,14 @@ if os.path.exists(LOCK):
         sys.exit(f"another writer is running (pid {pid}) - refusing to start")
 open(LOCK, "w").write(str(os.getpid())); atexit.register(lambda: os.path.exists(LOCK) and os.remove(LOCK))
 lines, page = pickle.load(open(os.path.join(pp.DIR, sys.argv[1]), "rb"))
+# pen tip vs camera correction (measured by photographing written ink); set NO_PEN_OFFSET=1 for plans
+# that already include it
+_po = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pen_offset.json")
+if os.path.exists(_po) and not os.environ.get("NO_PEN_OFFSET"):
+    import json as _j
+    _d = _j.load(open(_po)); _s = np.float32([_d["pen_offset_x"], _d["pen_offset_y"]])
+    page = [[p + _s for p in L] for L in page]
+    print("pen offset applied", _s, flush=True)
 if sys.argv[2].startswith("zmodel"):             # flat sheet on the bed: bed model + offset
     import zmodel
     _Z = zmodel.ZModel(); _off = float(sys.argv[2].split(":")[1])
