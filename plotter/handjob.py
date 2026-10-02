@@ -154,3 +154,57 @@ def fill_lines(text, k_first, y_hi, y_end, max_lines, first_line_start=None, see
             out.append((k, y0, txt, place(strokes, k, y0)))
             k -= 1; s += 1; first = False
     return out, [], []
+
+
+def end_limit_flip(kline, y_hi, clear=13.5, up=6.5, down=3.5):
+    """flip=True (reading +Y, page up = -X): largest line END Y keeping the band
+    [baseline-up, baseline+down] clear of magnets near the end of the line."""
+    for y in np.arange(y_hi, y_hi - 40, -0.5):
+        xb = ruling_x(kline, y)
+        ok = True
+        for a, b, r in MAGNETS:
+            if b < y - 40:
+                continue
+            dx = 0.0 if xb - up <= a <= xb + down else min(abs(a - (xb - up)), abs(a - (xb + down)))
+            dy = max(0.0, b - y)
+            if dx * dx + dy * dy < clear * clear:
+                ok = False; break
+        if ok:
+            return float(y)
+    return y_hi - 40
+
+
+def fill_lines_flip(text, k_first, y_start, y_hi, max_lines, seed=11, indent_mm=10.0):
+    """Full-width lines for flip=True pages: start at the margin (y_start), lines go to higher k."""
+    paras = [p for p in text.split("\n") if p.strip()]
+    out = []; k = k_first; s = seed
+    for pi, par in enumerate(paras):
+        words = par.strip().split()
+        first = par.startswith(" ")
+        while words:
+            if len(out) >= max_lines:
+                return out, words, paras[pi + 1:]
+            ye = end_limit_flip(k, y_hi)
+            ind = indent_mm if first else 0.0
+            avail = ye - y_start - ind
+            cur = []
+            while words:
+                trial = " ".join(cur + [words[0]])
+                if width_mm(render_line(trial, s)) <= avail:
+                    cur.append(words.pop(0)); continue
+                w = words[0]; best = None
+                for i in hyph_points(w):
+                    if width_mm(render_line(" ".join(cur + [w[:i] + "-"]), s)) <= avail:
+                        best = i
+                if best:
+                    cur.append(w[:best] + "-"); words[0] = w[best:]
+                break
+            if not cur:
+                cur.append(words.pop(0))
+            txt = " ".join(cur)
+            st = render_line(txt, s)
+            if ind:
+                st = [p + np.float32([ind, 0]) for p in st]
+            out.append((k, y_start, txt, place(st, k, y_start, flip=True)))
+            k += 1; s += 1; first = False
+    return out, [], []
