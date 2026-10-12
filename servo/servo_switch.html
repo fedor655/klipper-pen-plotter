@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Серво: плоттер ↔ принтер</title>
+<style>
+:root{--bg:#f4f5f7;--card:#fff;--ink:#1d2433;--muted:#6b7385;--line:#dfe3ea;--acc:#2f6fed;--ok:#1f9d55;--warn:#c47f00;--bad:#d1342f;--soft:#eef3fe}
+@media (prefers-color-scheme:dark){:root{--bg:#14171d;--card:#1d2129;--ink:#e8ebf1;--muted:#99a1b3;--line:#2c323d;--acc:#6b9bff;--soft:#22304d}}
+*{box-sizing:border-box}body{margin:0;font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+main{max-width:760px;margin:0 auto;padding:16px}
+h1{font-size:20px;margin:4px 0 12px}h2{font-size:15px;margin:0 0 10px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:12px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+button{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:9px;padding:9px 13px;cursor:pointer;min-width:52px}
+button:hover{border-color:var(--acc)}button:disabled{opacity:.4;cursor:not-allowed}
+button.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+#stop{background:var(--bad);border-color:var(--bad);color:#fff;font-weight:700;width:100%;padding:14px;font-size:17px}
+input[type=number]{font:inherit;width:84px;padding:7px 8px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink)}
+input[type=range]{width:100%;accent-color:var(--acc)}
+.big{font-size:44px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1}
+.muted{color:var(--muted)}.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}@media(max-width:560px){.grid{grid-template-columns:1fr}}
+.pill{display:inline-block;padding:2px 9px;border-radius:99px;background:var(--soft);font-size:13px}
+#log{font:12px/1.4 ui-monospace,Consolas,monospace;max-height:150px;overflow:auto;white-space:pre-wrap;color:var(--muted)}
+.scale{display:flex;justify-content:space-between;font-size:12px;color:var(--muted)}
+label{display:flex;gap:6px;align-items:center}
+</style>
+</head>
+<body><main>
+<h1>Серво переключения плоттер ↔ 3D-принтер</h1>
+
+<div class="card"><button id="stop" title="Esc">■ СТОП — снять сигнал с серво (Esc)</button>
+<div class="muted" style="margin-top:8px">Сигнал снимается мгновенно: серво перестаёт держать положение и его можно повернуть рукой.</div></div>
+
+<div class="card">
+  <div class="row" style="justify-content:space-between">
+    <div><div class="muted">Текущий угол</div><div class="big" id="cur">—</div></div>
+    <div style="text-align:right"><div id="state" class="pill">…</div><div class="muted" id="tgtl" style="margin-top:6px"></div></div>
+  </div>
+  <div id="startbox" style="margin-top:12px">
+    <div class="warn">Сигнал выключен. При включении серво <b>сразу</b> прыгнет в указанный угол — поставь значение, близкое к тому, где оно стоит сейчас (или сними рычаг с механизма).</div>
+    <div class="row" style="margin-top:8px"><label>Включить в угле <input type="number" id="startAngle" step="0.5"> °</label><button class="pri" id="enable">Включить</button></div>
+  </div>
+  <div id="ctl" style="margin-top:14px">
+    <input type="range" id="slider" step="0.5">
+    <div class="scale"><span id="smin"></span><span>мягкие пределы</span><span id="smax"></span></div>
+    <div class="row" style="margin-top:10px;justify-content:center">
+      <button data-d="-5">−5</button><button data-d="-1">−1</button><button data-d="-0.5">−0.5</button>
+      <button data-d="0.5">+0.5</button><button data-d="1">+1</button><button data-d="5">+5</button>
+    </div>
+    <div class="row" style="margin-top:10px;justify-content:center">
+      <label>Скорость <input type="number" id="speed" min="1" max="60" step="1"> °/с</label>
+      <span class="muted">клавиши ← → = ±0.5°</span>
+    </div>
+  </div>
+</div>
+
+<div class="grid">
+<div class="card"><h2>Пределы (защита)</h2>
+  <div class="row"><label>MIN <input type="number" id="lmin" step="0.5"></label><label>MAX <input type="number" id="lmax" step="0.5"></label></div>
+  <div class="row" style="margin-top:8px"><button id="setMin">MIN = текущий</button><button id="setMax">MAX = текущий</button></div>
+  <label style="margin-top:8px"><input type="checkbox" id="unlock"> разрешить расширять пределы</label>
+  <div class="muted" style="margin-top:6px">Двигаться можно только между MIN и MAX. Расширить — только с галочкой. Сузить — всегда.</div>
+  <button class="pri" id="saveLim" style="margin-top:8px">Сохранить пределы</button>
+</div>
+<div class="card"><h2>Положения</h2>
+  <div id="presets"></div>
+  <div class="muted" style="margin-top:6px">«Запомнить» — сохранить текущий угол. «Ехать» — плавно повернуть туда.</div>
+</div>
+</div>
+
+<div class="card"><h2>Журнал</h2><div id="log"></div></div>
+</main>
+<script>
+const NS = "servo_switch", PRESETS = [["perp","Перпендикуляр к столу"],["plotter","Режим плоттера"],["printer","Режим принтера"]];
+let cfg = {min: 60, max: 120, speed: 15, angle: null, presets: {}};
+let on = false, cur = null, tgt = null, busy = false, last = 0;
+const $ = id => document.getElementById(id);
+const log = m => { const d = new Date().toTimeString().slice(0, 8); $("log").textContent = d + "  " + m + "\n" + $("log").textContent; };
+
+async function api(path, opt) { const r = await fetch(path, opt); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error((j.error && j.error.message) || r.status); return j.result; }
+const gcode = s => api("/printer/gcode/script", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({script: s})});
+async function loadCfg() { try { const r = await api(`/server/database/item?namespace=${NS}&key=cfg`); cfg = Object.assign(cfg, r.value); } catch (e) { log("настройки по умолчанию (база пуста)"); } }
+async function saveCfg() { await api("/server/database/item", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({namespace: NS, key: "cfg", value: cfg})}); }
+const clamp = a => Math.min(cfg.max, Math.max(cfg.min, a));
+const r1 = a => Math.round(a * 10) / 10;
+
+function render() {
+  $("cur").textContent = cur == null ? "—" : r1(cur).toFixed(1) + "°";
+  $("state").textContent = on ? "сигнал включён" : "сигнал выключен";
+  $("state").className = "pill " + (on ? "ok" : "warn");
+  $("tgtl").textContent = on && tgt != null && Math.abs(tgt - cur) > 0.05 ? "→ " + r1(tgt).toFixed(1) + "°" : "";
+  $("startbox").style.display = on ? "none" : "";
+  $("ctl").style.opacity = on ? 1 : .4;
+  document.querySelectorAll("#ctl button, #ctl input, #setMin, #setMax").forEach(b => b.disabled = !on);
+  const s = $("slider"); s.min = cfg.min; s.max = cfg.max; if (tgt != null && document.activeElement !== s) s.value = tgt;
+  $("smin").textContent = cfg.min + "°"; $("smax").textContent = cfg.max + "°";
+  if (document.activeElement !== $("lmin")) $("lmin").value = cfg.min;
+  if (document.activeElement !== $("lmax")) $("lmax").value = cfg.max;
+  if (document.activeElement !== $("speed")) $("speed").value = cfg.speed;
+  $("presets").innerHTML = PRESETS.map(([k, n]) => `<div class="row" style="margin:6px 0;justify-content:space-between"><span>${n}: <b>${cfg.presets[k] != null ? cfg.presets[k] + "°" : "—"}</b></span><span class="row"><button data-save="${k}" ${on ? "" : "disabled"}>Запомнить</button><button data-go="${k}" ${on && cfg.presets[k] != null ? "" : "disabled"}>Ехать</button></span></div>`).join("");
+}
+
+async function send(a) { await gcode(`SET_SERVO SERVO=switch ANGLE=${r1(a).toFixed(1)}`); cur = a; cfg.angle = r1(a); }
+
+async function tick() {
+  if (on && !busy && tgt != null && Math.abs(tgt - cur) > 0.05) {
+    busy = true;
+    const now = performance.now(), dt = Math.min(0.3, (now - (last || now - 100)) / 1000); last = now;
+    const step = Math.max(0.1, cfg.speed * dt), next = tgt > cur ? Math.min(tgt, cur + step) : Math.max(tgt, cur - step);
+    try { await send(next); } catch (e) { log("ошибка: " + e.message); tgt = cur; }
+    busy = false; render();
+    if (Math.abs(tgt - cur) <= 0.05) { log("на месте: " + r1(cur) + "°"); saveCfg().catch(() => {}); }
+  } else if (!busy) last = performance.now();
+  setTimeout(tick, 60);
+}
+
+function go(a) { if (!on) return; const c = clamp(a); if (c !== a) log(`ограничено пределом: ${r1(c)}°`); tgt = r1(c); render(); }
+
+$("enable").onclick = async () => {
+  const a = parseFloat($("startAngle").value);
+  if (isNaN(a)) return;
+  const c = clamp(a);
+  if (!confirm(`Включить серво в угле ${c}°? Оно сразу повернётся туда.`)) return;
+  try { await gcode(`SET_SERVO SERVO=switch ANGLE=${c}`); on = true; cur = tgt = c; cfg.angle = c; await saveCfg(); log("включено в " + c + "°"); } catch (e) { log("ошибка: " + e.message); }
+  render();
+};
+$("stop").onclick = async () => { tgt = cur; try { await gcode("SET_SERVO SERVO=switch WIDTH=0"); on = false; log("СТОП: сигнал снят"); } catch (e) { log("ошибка СТОП: " + e.message); } render(); };
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") $("stop").click();
+  if (e.target.tagName === "INPUT" && e.target.type !== "range") return;
+  if (e.key === "ArrowLeft") { go((tgt ?? cur) - 0.5); e.preventDefault(); }
+  if (e.key === "ArrowRight") { go((tgt ?? cur) + 0.5); e.preventDefault(); }
+});
+document.querySelectorAll("[data-d]").forEach(b => b.onclick = () => go((tgt ?? cur) + parseFloat(b.dataset.d)));
+$("slider").oninput = e => go(parseFloat(e.target.value));
+$("speed").onchange = e => { cfg.speed = Math.min(60, Math.max(1, parseFloat(e.target.value) || 15)); saveCfg(); render(); };
+$("setMin").onclick = () => { $("lmin").value = r1(cur); };
+$("setMax").onclick = () => { $("lmax").value = r1(cur); };
+$("saveLim").onclick = async () => {
+  let lo = parseFloat($("lmin").value), hi = parseFloat($("lmax").value);
+  if (isNaN(lo) || isNaN(hi) || hi - lo < 1 || lo < 0 || hi > 180) { log("пределы: 0…180, MAX > MIN"); return; }
+  if ((lo < cfg.min || hi > cfg.max) && !$("unlock").checked) { log("расширение пределов: поставь галочку «разрешить расширять»"); render(); return; }
+  cfg.min = lo; cfg.max = hi; $("unlock").checked = false; await saveCfg(); log(`пределы сохранены: ${lo}…${hi}°`);
+  if (on && (cur < lo || cur > hi)) go(cur);
+  render();
+};
+$("presets").onclick = async e => {
+  const s = e.target.dataset.save, g = e.target.dataset.go;
+  if (s) { cfg.presets[s] = r1(cur); await saveCfg(); log(`запомнено ${s} = ${r1(cur)}°`); render(); }
+  if (g) go(cfg.presets[g]);
+};
+
+(async () => {
+  await loadCfg();
+  $("startAngle").value = cfg.angle != null ? cfg.angle : 90;
+  try {
+    const st = await api("/printer/objects/query?servo%20switch&webhooks");
+    log("Klipper: " + st.status.webhooks.state + (st.status["servo switch"] ? ", серво найдено" : ", СЕРВО НЕ НАЙДЕНО"));
+    if (st.status["servo switch"] && st.status["servo switch"].value > 0 && cfg.angle != null) { on = true; cur = tgt = cfg.angle; log("сигнал уже включён, последний угол " + cfg.angle + "°"); }
+  } catch (e) { log("нет связи с Klipper: " + e.message); }
+  render(); tick();
+})();
+</script>
+</body></html>
