@@ -46,6 +46,11 @@ label{display:flex;gap:6px;align-items:center}
     <input type="range" id="slider" step="0.5">
     <div class="scale"><span id="smin"></span><span>мягкие пределы</span><span id="smax"></span></div>
     <div class="row" style="margin-top:10px;justify-content:center">
+      <button id="holdL" style="font-size:20px;padding:14px 26px">◄ влево</button>
+      <button id="holdR" style="font-size:20px;padding:14px 26px">вправо ►</button>
+    </div>
+    <div class="muted" style="text-align:center;margin-top:4px">держи кнопку — едет, отпустил — стоп</div>
+    <div class="row" style="margin-top:10px;justify-content:center">
       <button data-d="-5">−5</button><button data-d="-1">−1</button><button data-d="-0.5">−0.5</button>
       <button data-d="0.5">+0.5</button><button data-d="1">+1</button><button data-d="5">+5</button>
     </div>
@@ -74,7 +79,7 @@ label{display:flex;gap:6px;align-items:center}
 </main>
 <script>
 const NS = "servo_switch", PRESETS = [["perp","Перпендикуляр к столу"],["plotter","Режим плоттера"],["printer","Режим принтера"]];
-let cfg = {min: 60, max: 120, speed: 15, angle: null, presets: {}};
+let cfg = {min: 0, max: 120, speed: 15, angle: null, presets: {}};
 let on = false, cur = null, tgt = null, busy = false, last = 0;
 const $ = id => document.getElementById(id);
 const log = m => { const d = new Date().toTimeString().slice(0, 8); $("log").textContent = d + "  " + m + "\n" + $("log").textContent; };
@@ -116,12 +121,21 @@ async function tick() {
   setTimeout(tick, 60);
 }
 
-function go(a) { if (!on) return; const c = clamp(a); if (c !== a) log(`ограничено пределом: ${r1(c)}°`); tgt = r1(c); render(); }
+function go(a) { if (!on) return; const c = clamp(a); if (c !== a) log(`упёрлись в предел ${r1(c)}° — дальше нельзя (измени MIN/MAX)`); tgt = r1(c); render(); }
+let hold = null;
+function startHold(dir) { if (!on) return; stopHold(); hold = setInterval(() => go((tgt ?? cur) + dir * Math.max(0.2, cfg.speed * 0.06)), 60); }
+function stopHold() { if (hold) { clearInterval(hold); hold = null; tgt = cur; render(); } }
+for (const [id, d] of [["holdL", -1], ["holdR", 1]]) {
+  const b = $(id);
+  b.addEventListener("pointerdown", e => { e.preventDefault(); startHold(d); });
+  for (const ev of ["pointerup", "pointerleave", "pointercancel"]) b.addEventListener(ev, stopHold);
+}
 
 $("enable").onclick = async () => {
   const a = parseFloat($("startAngle").value);
   if (isNaN(a)) return;
-  const c = clamp(a);
+  if (a < cfg.min || a > cfg.max) { log(`угол ${a}° вне пределов ${cfg.min}…${cfg.max}° — сначала измени пределы`); return; }
+  const c = a;
   if (!confirm(`Включить серво в угле ${c}°? Оно сразу повернётся туда.`)) return;
   try { await gcode(`SET_SERVO SERVO=switch ANGLE=${c}`); on = true; cur = tgt = c; cfg.angle = c; await saveCfg(); log("включено в " + c + "°"); } catch (e) { log("ошибка: " + e.message); }
   render();
@@ -140,7 +154,7 @@ $("setMin").onclick = () => { $("lmin").value = r1(cur); };
 $("setMax").onclick = () => { $("lmax").value = r1(cur); };
 $("saveLim").onclick = async () => {
   let lo = parseFloat($("lmin").value), hi = parseFloat($("lmax").value);
-  if (isNaN(lo) || isNaN(hi) || hi - lo < 1 || lo < 0 || hi > 180) { log("пределы: 0…180, MAX > MIN"); return; }
+  if (isNaN(lo) || isNaN(hi) || hi - lo < 1 || lo < 0 || hi > 216) { log("пределы: 0…216, MAX > MIN"); return; }
   if ((lo < cfg.min || hi > cfg.max) && !$("unlock").checked) { log("расширение пределов: поставь галочку «разрешить расширять»"); render(); return; }
   cfg.min = lo; cfg.max = hi; $("unlock").checked = false; await saveCfg(); log(`пределы сохранены: ${lo}…${hi}°`);
   if (on && (cur < lo || cur > hi)) go(cur);
