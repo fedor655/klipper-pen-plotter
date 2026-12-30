@@ -1,5 +1,7 @@
 # klipper-pen-plotter
 
+> Unfortunately, this page is not available in English yet. You can translate it yourself, for example with your browser's built-in translator.
+
 Пен-плоттер из 3D-принтера **Creality Ender-3 V3 SE на Klipper**: на печатающую голову
 приклеена обычная шариковая ручка и поставлена камера. Управление идёт с компьютера по сети
 через Moonraker. Сила нажима контролируется по **тензодатчику стола** (HX711), а камера
